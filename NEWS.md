@@ -1,3 +1,7 @@
+# ggsc 1.12.0
+
++ Bioconductor RELEASE_3_24 (2026-11-25, Wed)
+
 # ggsc 1.11.4
 
 + add `sc_dim_geom_ring()` and `sc_dim_geom_ring_label()` to draw annotation rings around a
