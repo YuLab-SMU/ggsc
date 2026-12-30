@@ -24,86 +24,140 @@ arma::vec Quantile(arma::vec x, arma::vec probs) {
   return qs;
 }
 
-uvec findIntervalCpp(arma::vec x, arma::vec breaks) {
-  uvec out(x.size());
-
-  vec::iterator it, pos;
-  uvec::iterator out_it;
-
-  for(it = x.begin(), out_it = out.begin(); it != x.end(); 
-      ++it, ++out_it) {
-    pos = std::upper_bound(breaks.begin(), breaks.end(), *it);
-    *out_it = std::distance(breaks.begin(), pos);
+uvec findIntervalCpp(const arma::vec& x, const arma::vec& breaks) {
+  const uword n = x.n_elem;
+  const uword nb = breaks.n_elem;
+  uvec out(n);
+  if (nb == 0) {
+    out.zeros();
+    return out;
   }
-  return (out - 1);
+
+  const double* b_begin = breaks.memptr();
+  const double* b_end = b_begin + nb;
+  for (uword k = 0; k < n; ++k) {
+    const double* pos = std::upper_bound(b_begin, b_end, x[k]);
+    std::size_t d = static_cast<std::size_t>(pos - b_begin);
+    if (d == 0) {
+      out[k] = 0;
+    } else if (d >= nb) {
+      out[k] = nb - 1;
+    } else {
+      out[k] = static_cast<uword>(d - 1);
+    }
+  }
+  return out;
 }
 
 double BandwidthNrdCpp(arma::vec x){
+    if (x.n_elem <= 1) return 1.0;
     arma::vec p = {0.25, 0.75};
     arma::vec r = Quantile(x, p);
     double h = (r[1] - r[0])/1.349;
     double w = pow(x.n_elem, -0.2);
     double s = sqrt(var(x));
-    double v = 4 * 1.06 * std::min(s, h) * w;
+    double bw_base = (h > 0.0) ? std::min(s, h) : s;
+    double v = 4 * 1.06 * bw_base * w;
+    if (!std::isfinite(v) || v <= 0.0) v = 1e-6;
     return (v);
 }
 
-arma::vec Kde2dWeightedCpp(arma::mat x,
-                   arma::rowvec w,
-                   arma::mat ax,
-                   arma::mat ay,
-                   arma::vec h,
-                   arma::uvec indx,
-                   arma::uvec indy
+arma::vec Kde2dWeightedCpp(const arma::mat& x,
+                   const arma::rowvec& w,
+                   const arma::mat& PhiX,
+                   const arma::mat& PhiY,
+                   const arma::vec& h,
+                   const arma::uvec& indx,
+                   const arma::uvec& indy
                    ){
-    int n = ax.n_rows;
+    const uword n_grid = PhiX.n_rows;
+    const uword n_cells = PhiX.n_cols;
+    arma::vec res(n_cells, arma::fill::zeros);
+    if (n_cells == 0 || n_grid == 0) return res;
 
-    w = w/sum(w) * w.n_elem;
+    const double w_sum = arma::accu(w);
+    if (!std::isfinite(w_sum) || w_sum <= 0.0) {
+        return res;
+    }
 
-    ax = ax / h[0];
-    ay = ay / h[1];
+    arma::rowvec w_tilde = (w / w_sum) * static_cast<double>(n_cells);
+    arma::mat u = PhiX;
+    u.each_row() %= w_tilde;
+    arma::mat day = PhiY;
+    day.each_row() %= w_tilde;
 
-    arma::mat v = repelem(w, n, 1);
-    arma::mat u = arma::normpdf(ax) % v;
-    arma::mat day = arma::normpdf(ay) % v;
-    arma::mat daym = day.t();
+    const double denom = static_cast<double>(n_grid) * static_cast<double>(n_cells) * h[0] * h[1];
+    arma::mat z = (u * day.t()) / denom;
 
-    arma::mat z = (u * daym)/(accu(v) * h[0] * h[1]);
-    
-    arma::mat sz = z.submat(indx, indy);
-    arma::vec res = sz.diag();
-    return (res);
+    for (uword k = 0; k < n_cells; ++k) {
+        res[k] = z(indx[k], indy[k]);
+    }
+    return res;
 }
 
-arma::mat outergrid(arma::vec grid, arma::vec x){
-    arma::mat gxm = repelem(grid, 1, x.n_elem);
-    arma::mat xm = repelem(x, 1, grid.n_elem);
-
-    arma::mat ax = gxm - xm.t();
-    
-    return(ax);
+arma::mat outergrid(const arma::vec& grid, const arma::vec& x){
+    arma::mat ax(grid.n_elem, x.n_elem);
+    for (uword c = 0; c < x.n_elem; ++c) {
+        ax.col(c) = grid - x[c];
+    }
+    return ax;
 }
 
 
 struct CalWkde : public Worker{
-  const arma::mat& x;
-  const arma::sp_mat& w;
-  const arma::mat& ax;
-  const arma::mat& ay;
+  const arma::sp_mat& wt;
+  const arma::mat& PhiX;
+  const arma::mat& PhiY;
   const arma::vec& H;
   const arma::uvec& indx;
   const arma::uvec& indy;
 
   arma::mat& result;
 
-  CalWkde(const arma::mat& x, const arma::sp_mat& w, const arma::mat& ax,
-         const arma::mat& ay, const arma::vec& H, const arma::uvec& indx, 
-         const arma::uvec& indy, mat& result)
-  : x(x), w(w), ax(ax), ay(ay), H(H), indx(indx), indy(indy), result(result) { }
+  CalWkde(const arma::sp_mat& wt, const arma::mat& PhiX,
+         const arma::mat& PhiY, const arma::vec& H, const arma::uvec& indx,
+         const arma::uvec& indy, arma::mat& result)
+  : wt(wt), PhiX(PhiX), PhiY(PhiY), H(H), indx(indx), indy(indy), result(result) { }
 
   void operator()(std::size_t begin, std::size_t end){
-    for (uword i = begin; i < end; i++){
-        result.col(i) = Kde2dWeightedCpp(x, w.row(i).as_dense(), ax, ay, H, indx, indy);
+    const uword n_grid = PhiX.n_rows;
+    const uword n_cells = PhiX.n_cols;
+    const double denom = static_cast<double>(n_grid) * static_cast<double>(n_cells) * H[0] * H[1];
+
+    for (uword i = begin; i < end; ++i){
+        arma::sp_mat::const_col_iterator it = wt.begin_col(i);
+        arma::sp_mat::const_col_iterator it_end = wt.end_col(i);
+        const uword nnz = static_cast<uword>(std::distance(it, it_end));
+        if (nnz == 0 || n_cells == 0 || n_grid == 0 || !std::isfinite(denom) || denom <= 0.0) {
+            result.col(i).zeros();
+            continue;
+        }
+
+        arma::uvec nz_idx(nnz);
+        arma::rowvec w_nz(nnz);
+        double w_sum = 0.0;
+        for (uword c = 0; it != it_end; ++it, ++c) {
+            nz_idx[c] = it.row();
+            double val = (*it);
+            w_nz[c] = val;
+            w_sum += val;
+        }
+
+        if (!std::isfinite(w_sum) || w_sum <= 0.0) {
+            result.col(i).zeros();
+            continue;
+        }
+
+        arma::rowvec w_tilde = (w_nz / w_sum) * static_cast<double>(n_cells);
+        arma::mat u = PhiX.cols(nz_idx);
+        u.each_row() %= w_tilde;
+        arma::mat day = PhiY.cols(nz_idx);
+        day.each_row() %= w_tilde;
+
+        arma::mat z = (u * day.t()) / denom;
+        for (uword k = 0; k < n_cells; ++k) {
+            result(k, i) = z(indx[k], indy[k]);
+        }
     }
   }
 };
@@ -121,32 +175,49 @@ struct CalWkde : public Worker{
 arma::mat CalWkdeCpp(arma::mat& x, arma::sp_mat& w, arma::vec& l, Nullable<NumericVector> h, 
         double adjust = 1.0, int n = 400) {
 
-  //arma::mat wv = conv_to<arma::mat>::from(w);
-
-  arma::mat result(x.n_rows, w.n_rows);
+  const uword n_cells = x.n_rows;
+  const uword n_feats = w.n_rows;
+  arma::mat result(n_cells, n_feats, arma::fill::zeros);
+  if (n_cells == 0 || n_feats == 0 || n <= 0) {
+    return result;
+  }
 
   arma::vec gx = arma::linspace(l[0], l[1], n);
   arma::vec gy = arma::linspace(l[2], l[3], n);
 
   arma::vec H(x.n_cols);
   if (h.isNull()){
-    for (uword j=0; j < x.n_cols;j ++){
-       H[j] = BandwidthNrdCpp(x.col(j)) / 4 * adjust;
+    for (uword j = 0; j < x.n_cols; ++j){
+       H[j] = BandwidthNrdCpp(x.col(j)) / 4.0 * adjust;
     }
   }else{
-    H = as<arma::vec>(h);
+    arma::vec h_in = as<arma::vec>(h);
+    if (h_in.n_elem == 1 && x.n_cols > 1) {
+      H.fill(h_in[0]);
+    } else {
+      H = h_in;
+    }
+  }
+  for (uword j = 0; j < H.n_elem; ++j) {
+    if (!std::isfinite(H[j]) || H[j] <= 0.0) {
+      H[j] = 1e-6;
+    }
   }
 
-  //mapping to original coords
+  // Mapping to original coords
   arma::uvec indx = findIntervalCpp(x.col(0), gx);
   arma::uvec indy = findIntervalCpp(x.col(1), gy);
-  
-  arma::mat ax = outergrid(gx, x.col(0));
-  arma::mat ay = outergrid(gy, x.col(1));
 
-  uword num = w.n_rows;
-  CalWkde calWkde(x, w, ax, ay, H, indx, indy, result);
-  parallelFor(0, num, calWkde);
+  // Precompute 1D Gaussian kernel matrices once across all features
+  arma::mat PhiX = arma::normpdf(outergrid(gx, x.col(0)) / H[0]);
+  arma::mat PhiY = arma::normpdf(outergrid(gy, x.col(1)) / H[1]);
 
-  return (result);
+  // Transpose sparse feature-by-cell CSC matrix once so each thread iterates
+  // over non-zero cells of feature i in O(nnz_i) using standard CSC iterators
+  arma::sp_mat wt = w.t();
+
+  CalWkde calWkde(wt, PhiX, PhiY, H, indx, indy, result);
+  parallelFor(0, n_feats, calWkde);
+
+  return result;
 }

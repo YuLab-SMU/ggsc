@@ -1,41 +1,60 @@
+`%||%` <- function(a, b) if (!is.null(a)) a else b
+
+.merge_aes <- function(default_mapping = NULL, user_mapping = NULL){
+    d_list <- if (is.null(default_mapping)) list() else as.list(default_mapping)
+    u_list <- if (is.null(user_mapping)) list() else as.list(user_mapping)
+    merged <- d_list
+    for (nm in names(u_list)){
+        merged[[nm]] <- u_list[[nm]]
+    }
+    if (length(merged) == 0L){
+        return(ggplot2::aes())
+    }
+    keep <- !vapply(merged, function(q){
+        is.null(q) || (rlang::is_quosure(q) && rlang::quo_is_null(q))
+    }, logical(1))
+    merged <- merged[keep]
+    if (length(merged) == 0L){
+        return(ggplot2::aes())
+    }
+    rlang::inject(ggplot2::aes(!!!merged))
+}
+
 .check_aes_mapping <- function(object, mapping = NULL, data, prefix='label', aes.character = "colour"){
     if (prefix %in% colnames(data)){
-        default_mapping <- aes(!!rlang::sym(prefix))
+        default_mapping <- rlang::inject(
+            ggplot2::aes(!!aes.character := !!rlang::sym(prefix))
+        )
     }else{
-        if (!aes.character %in% names(mapping)){
+        if (is.null(mapping) || !aes.character %in% names(mapping)){
             cli::cli_warn(c("'{prefix}' is not in the column name metadata of {.cls {class(object)}}.",
                            "You can set `mapping = aes({aes.character} = AnnotationColumnName)` manually."))   
         }
-        default_mapping <- aes(NULL)
+        default_mapping <- ggplot2::aes()
     }
-    names(default_mapping) <- aes.character
 
-    if (is.null(mapping)) {
-        mapping <- default_mapping
-    } else {
-        mapping <- modifyList(default_mapping, mapping)
-    }    
-    
+    mapping <- .merge_aes(default_mapping, mapping)
     return(mapping)
 }
 
 
 .add_aes_ <- function(x, object, data, prefix = 'label', aes.character = 'x'){
-    if (!aes.character %in% names(x)){
+    if (is.null(x) || !aes.character %in% names(x)){
         if (prefix %in% colnames(data)){
-            new.aes <- aes(!!rlang::sym(prefix))
+            new.aes <- rlang::inject(
+                ggplot2::aes(!!aes.character := !!rlang::sym(prefix))
+            )
         }else{
             cli::cli_abort(c("'{prefix}' is not in the column name of metadata of {.cls {class(object)}}",
-                             "Yout can set `mapping = aes({aes.character} = XXX)` manually."), call=NULL)
+                             "You can set `mapping = aes({aes.character} = XXX)` manually."), call=NULL)
         }
-        names(new.aes) <- aes.character
-        x <- modifyList(new.aes, x)
+        x <- .merge_aes(new.aes, x)
     }
     return(x)
 }
 
 .add_aes <- function(x, object, data, prefix = c('label', 'value'), aes.character = c('x', 'y')){
-    for (i in seq(length(prefix))){
+    for (i in seq_along(prefix)){
         x <- .add_aes_(x, object, data, prefix = prefix[i], aes.character = aes.character[i])
     }
     return(x)

@@ -143,18 +143,17 @@ setMethod("sc_spatial", 'Seurat',
                       density = density, grid.n = grid.n, joint = joint,
                       joint.fun = joint.fun, sp.coords=coords.da)
 
-    nm.f <- length(features)
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols) && !is.null(features)){
+        feat_cols <- colnames(d)[seq(ncol(d) - length(features) + 1, ncol(d))]
+    }
 
     if (density){
        valnm <- 'density'
-       if (joint){
-           #valnm <- "joint_density"
-           nm.f <- nm.f + 1
-       }
     }else{
        valnm <- slot
     }
-    if (!all(features %in% rownames(object))){
+    if (!is.null(features) && !all(features %in% rownames(object))){
        valnm <- "data"
     }
     d <- cbind(coords.da, d)
@@ -162,31 +161,25 @@ setMethod("sc_spatial", 'Seurat',
     default_mapping <- aes(x = !!sym(colnames(coords.da)[2]), y = !!sym(colnames(coords.da)[1]))
 
     if (!is.null(features)){
-
-        indx.f <- seq(ncol(d) - nm.f + 1, ncol(d))
-        features <- colnames(d)[indx.f]
+        features <- feat_cols
         if (plot.pie){
-            d <- d[rowSums(d[,features,drop=FALSE]) != 0,,drop=FALSE]
+            d <- d[rowSums(d[, features, drop = FALSE]) != 0, , drop = FALSE]
         }
         d <- tidyr::pivot_longer(
-               d, 
-               indx.f, 
+               d,
+               dplyr::all_of(feat_cols),
                names_to = 'features',
                values_to = valnm
              )
-        d$features <- factor(d$features, levels=features)
+        d$features <- factor(d$features, levels = features)
         if (!plot.pie){
-           default_mapping <- modifyList(default_mapping, aes(color = !!sym(valnm)))
+           default_mapping <- .merge_aes(default_mapping, aes(color = !!sym(valnm)))
         }else{
            colnames(d)[colnames(d) == valnm] <- 'value'
         }
     }
 
-    if (!is.null(mapping)){
-        mapping <- modifyList(default_mapping, mapping)
-    }else{
-        mapping <- default_mapping
-    }
+    mapping <- .merge_aes(default_mapping, mapping)
 
 
     if (!plot.pie){
@@ -278,13 +271,24 @@ setMethod('sc_spatial', 'SingleCellExperiment', function(object,
     }
     
     img.da <- .extract_img_data(object, sample.id = sample.id, image.id = image.id)
+
+    ## Filter multi-sample objects to the active image's sample_id so spots
+    ## from different tissue sections (which may share Visium barcodes) are
+    ## never merged or overlaid onto the wrong histology image.
+    if (!is.null(img.da) && nrow(img.da) > 0L && "sample_id" %in% colnames(colData(object))){
+        active_sample <- if (!is.null(sample.id)) sample.id else img.da$sample_id[[1]]
+        keep_sample <- colData(object)$sample_id == active_sample
+        if (any(keep_sample) && !all(keep_sample)){
+            object <- object[, keep_sample]
+        }
+    }
     
     if (!is.null(reduction)){
        if (is.null(dims)) dims <- seq(2)
-       coords.da <- reducedDims(object)[[reduction]][,dims] |>
+       coords.da <- reducedDims(object)[[reduction]][, dims, drop = FALSE] |>
                     .as_data_frame()
     }else{
-       coords.da <- .extract_coords(object, img.da)
+       coords.da <- .extract_coords(object, img.da) |> .as_data_frame()
     }
 
     if (is.numeric(features)){
@@ -292,56 +296,52 @@ setMethod('sc_spatial', 'SingleCellExperiment', function(object,
     }
 
     features.da <- .extract_sce_data(object, features = features, dims = NULL, 
-                                     cells = NULL, slot = slot, plot.pie = plot.pie, density=density, 
+                                     cells = NULL, slot = slot, plot.pie = plot.pie, density = density, 
                                      grid.n = grid.n, joint = joint, joint.fun = joint.fun, 
                                      sp.coords = coords.da)
-    rownames(features.da) <- features.da$`.BarcodeID`
-    features.da$`.BarcodeID` <- NULL
+    feat_cols <- attr(features.da, "features_extracted")
 
-    d <- merge(coords.da, features.da, by=0)
-    colnames(d)[1] <- '.BarcodeID'
+    ## Direct O(N) column binding preserves exact cell order even when
+    ## colnames(spe) is NULL or duplicate barcodes exist across samples.
+    dup_cols <- intersect(colnames(coords.da), colnames(features.da))
+    if (length(dup_cols) > 0L){
+        features.da <- features.da[, setdiff(colnames(features.da), dup_cols), drop = FALSE]
+    }
+    d <- cbind(coords.da, features.da)
 
     default_mapping <- aes(x = !!sym(colnames(coords.da)[2]), y = !!sym(colnames(coords.da)[1]))
     if (!is.null(features)){
-        if (plot.pie){
-            d <- d[rowSums(d[,features,drop=FALSE]) != 0,,drop=FALSE]
+        if (is.null(feat_cols)){
+            feat_cols <- colnames(d)[seq(ncol(d) - length(features) + 1, ncol(d))]
         }
-        nm.f <- length(features)
+        features <- feat_cols
+        if (plot.pie){
+            d <- d[rowSums(d[, features, drop = FALSE]) != 0, , drop = FALSE]
+        }
         if (density){
            valnm <- 'density'
-           if (joint){
-               #valnm <- "joint_density"
-               nm.f <- nm.f + 1
-           }
         }else{
            if (is.numeric(slot)){
                slot <- assayNames(object)[slot]
            }
-           valnm <- slot
+           valnm <- slot %||% "data"
         }
 
-	if (!all(features %in% rownames(object))){
-	   valnm <- 'data'
-	}
-
-        indx.f <- seq(ncol(d)- nm.f + 1, ncol(d))
-        features <- colnames(d)[indx.f]
+        if (!all(features %in% rownames(object))){
+           valnm <- 'data'
+        }
         
-        d <- tidyr::pivot_longer(d, indx.f, 
+        d <- tidyr::pivot_longer(d, dplyr::all_of(feat_cols),
                                  names_to = 'features', values_to = valnm)
-        d$features <- factor(d$features, levels=features)
+        d$features <- factor(d$features, levels = features)
         if (!plot.pie){
-           default_mapping <- modifyList(default_mapping, aes(color = !!sym(valnm)))
+           default_mapping <- .merge_aes(default_mapping, aes(color = !!sym(valnm)))
         }else{
            colnames(d)[colnames(d) == valnm] <- 'value' 
         }
     }
 
-    if (!is.null(mapping)){
-        mapping <- modifyList(default_mapping, mapping)
-    }else{
-        mapping <- default_mapping
-    }
+    mapping <- .merge_aes(default_mapping, mapping)
 
     if (!plot.pie){
         p <- ggplot(d, mapping)
@@ -399,18 +399,24 @@ setMethod('sc_spatial', 'SingleCellExperiment', function(object,
 #' @importFrom SingleCellExperiment int_metadata int_colData
 .extract_img_data <- function(x, sample.id = NULL, image.id = NULL){
     img.da <- int_metadata(x)[['imgData']]
-    if (nrow(img.da)==0){
+    if (is.null(img.da) || nrow(img.da) == 0L){
         return(NULL)
     }    
     if (is.null(sample.id)){
         sample.id <- unique(img.da$sample_id)[1]
     }
-    img.da <- img.da[img.da$sample_id == sample.id, ]
+    img.da <- img.da[img.da$sample_id == sample.id, , drop = FALSE]
+    if (nrow(img.da) == 0L){
+        return(NULL)
+    }
 
     if (is.null(image.id)){
-        img.da <- img.da[1,]
+        img.da <- img.da[1, , drop = FALSE]
     }else{
-        img.da <- img.da[img.da$image_id == image.id, ]
+        img.da <- img.da[img.da$image_id == image.id, , drop = FALSE]
+        if (nrow(img.da) == 0L){
+            return(NULL)
+        }
     }
     return(img.da)
 }
@@ -467,24 +473,33 @@ setMethod('sc_spatial', 'SingleCellExperiment', function(object,
     )
 }
 
-# reference SpatialExperiment
+# Exact clockwise/counter-clockwise rotation via vectorized index slicing.
+# Normalizes arbitrary multiples of 90 (including 0, -90, 180, 270, 360) so
+# every quadrant is mathematically exact and avoids iterative apply() copies.
 .rotate.image <- function(img.raster, degrees){
-    stopifnot(length(degrees) == 1, is.numeric(degrees), degrees%%90 == 0)
-    s <- sign(degrees)
-    f <- ifelse(s == 1, function(x) t(apply(x, 2, rev)), function(x) apply(x, 1, rev))
-    n <- abs(degrees/90)
-    for (i in seq_len(n)) {
-        x <- f(img.raster)
-    }
-    as.raster(x)
+    stopifnot(length(degrees) == 1L, is.numeric(degrees), is.finite(degrees),
+              degrees %% 90 == 0)
+    m <- as.matrix(img.raster)
+    nr <- nrow(m)
+    nc <- ncol(m)
+    deg_norm <- ((as.integer(degrees) %% 360L) + 360L) %% 360L
+    out <- switch(as.character(deg_norm),
+        "0"   = m,
+        "90"  = t(m[rev(seq_len(nr)), , drop = FALSE]),
+        "180" = m[rev(seq_len(nr)), rev(seq_len(nc)), drop = FALSE],
+        "270" = t(m)[rev(seq_len(nc)), , drop = FALSE]
+    )
+    as.raster(out)
 }
 
 .mirror.image <- function(img.raster, mirror.axis){
     mirror.axis <- match.arg(mirror.axis, c('h', 'v'))
-    x <- switch(mirror.axis, 
-                v = apply(img.raster, 2, rev),
-                h = t(apply(img.raster, 1, rev)))
-    as.raster(x)
+    m <- as.matrix(img.raster)
+    out <- switch(mirror.axis,
+        v = m[rev(seq_len(nrow(m))), , drop = FALSE],
+        h = m[, rev(seq_len(ncol(m))), drop = FALSE]
+    )
+    as.raster(out)
 }
 
 .check_aes_exits <- function(mapping, aesthetic){
@@ -500,9 +515,12 @@ setMethod('sc_spatial', 'SingleCellExperiment', function(object,
 }
 
 ##' @importFrom yulab.utils get_fun_from_pkg
-## resolved lazily, so that the package can be installed without 'Seurat'
+## Prefer Seurat::SpatialColors when Seurat is installed; otherwise use the
+## equivalent reversed Spectral ramp via RColorBrewer (already in Imports) so
+## SpatialExperiment/SingleCellExperiment plots work without Seurat.
 SpatialColors <- function(n = 100) {
-    rlang::check_installed('Seurat',
-        reason = 'to use the colour ramp of `sc_spatial()` for a Seurat object.')
-    yulab.utils::get_fun_from_pkg('Seurat', 'SpatialColors')(n = n)
+    if (requireNamespace('Seurat', quietly = TRUE)){
+        return(yulab.utils::get_fun_from_pkg('Seurat', 'SpatialColors')(n = n))
+    }
+    grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(11, 'Spectral')))(n)
 }

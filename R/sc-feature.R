@@ -102,13 +102,12 @@ setMethod('sc_feature', 'Seurat', function(object, features,
                     cells = cells, slot = slot, density = density, 
                     grid.n = grid.n, joint = joint, joint.fun = joint.fun)
 
-    nm.f <- length(features)
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols)){
+        feat_cols <- colnames(d)[seq(ncol(d) - length(features) + 1, ncol(d))]
+    }
     if (density){
-        valnm <- 'density'
-        if(joint){
-           valnm <- "joint density"
-           nm.f <- nm.f + 1
-        }
+        valnm <- if (joint) "joint density" else "density"
     }else{
         valnm <- slot
     }
@@ -117,19 +116,13 @@ setMethod('sc_feature', 'Seurat', function(object, features,
         valnm <- "data"
     }
 
-    indx.f <- seq(ncol(d)-nm.f + 1, ncol(d))
+    features <- feat_cols
 
-    features <- colnames(d)[indx.f]
-
-    d2 <- tidyr::pivot_longer(d, indx.f, names_to = "features", values_to = valnm)
-    d2$features <- factor(d2$features, features)
+    d2 <- tidyr::pivot_longer(d, dplyr::all_of(feat_cols), names_to = "features", values_to = valnm)
+    d2$features <- factor(d2$features, levels = features)
 
     default_mapping <- aes(color=!!rlang::sym(valnm))
-    if (is.null(mapping)) {
-        mapping <- default_mapping
-    } else {
-        mapping <- modifyList(default_mapping, mapping)
-    }
+    mapping <- .merge_aes(default_mapping, mapping)
 
     p <- sc_dim_internal(d2, mapping, geom = geom, ...) +
         scale_color_gradient(low='grey', high='blue')           
@@ -152,7 +145,7 @@ setMethod("sc_feature", "SingleCellExperiment",
                    cells = NULL, slot = 'data', mapping = NULL, ncol = 3, 
                    density = FALSE, grid.n = 100, joint = FALSE, 
                    joint.fun = prod, common.legend = TRUE, geom = sc_geom_point, ...){
-    if (slot == 'data'){
+    if (identical(slot, 'data')){
         if ('logcounts' %in% assayNames(object)){
             slot <- 'logcounts'
         }else{
@@ -170,44 +163,37 @@ setMethod("sc_feature", "SingleCellExperiment",
                            joint.fun = joint.fun
          )
 
-    nm.f <- length(features)
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols)){
+        feat_cols <- colnames(d)[seq(ncol(d) - length(features) + 1, ncol(d))]
+    }
 
     if (density){
-       valnm <- 'density'
-       if (joint) {
-           valnm <- "joint"
-           nm.f <- nm.f + 1
-       }
+       valnm <- if (joint) "joint" else "density"
     }else{
        if (is.numeric(slot)){
            slot <- assayNames(object)[slot]
        }
-       valnm <- slot
+       valnm <- slot %||% "data"
     }
 
     if (!all(features %in% rownames(object))){
        valnm <- "data"
     }
 
-    indx.f <- seq(ncol(d) - nm.f + 1, ncol(d))
-    
     d2 <- tidyr::pivot_longer(
             d, 
-            indx.f, 
+            dplyr::all_of(feat_cols), 
             names_to = 'features',
             values_to = valnm
           )
 
-    features <- colnames(d)[indx.f]
+    features <- feat_cols
 
-    d2$features <- factor(d2$features, features)
+    d2$features <- factor(d2$features, levels = features)
     
     default_mapping <- aes(color=!!rlang::sym(valnm))
-    if (is.null(mapping)) {
-        mapping <- default_mapping
-    } else {
-        mapping <- modifyList(default_mapping, mapping)
-    }
+    mapping <- .merge_aes(default_mapping, mapping)
 
     p <- sc_dim_internal(d2, mapping, geom = geom, ...) +
         scale_color_gradient(low='grey', high='blue')
