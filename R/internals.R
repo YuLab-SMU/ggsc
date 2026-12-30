@@ -1,11 +1,15 @@
 .buildWkde <- function(w, coords, n = 400, joint = FALSE, joint.fun = prod){
    rlang::check_installed(c('ks', 'Matrix'), 'for the 2D weighted kernel density estimation.')
-   if (inherits(w, 'matrix')){
-     w <- Matrix::Matrix(w, sparse = TRUE)
+   if (!inherits(w, 'dgCMatrix')){
+     w <- methods::as(Matrix::Matrix(as.matrix(w), sparse = TRUE), 'dgCMatrix')
    }
-   lims <- c(range(coords[,1]), range(coords[,2]))
-   h <- c(ks::hpi(coords[,1]), ks::hpi(coords[,2]))
-   res <- CalWkdeCpp(x=as.matrix(coords[,seq(2),drop=FALSE]), w=w, l=lims, h = h, n = n)
+   c1 <- as.numeric(coords[, 1])
+   c2 <- as.numeric(coords[, 2])
+   lims <- c(range(c1, na.rm = TRUE), range(c2, na.rm = TRUE))
+   h1 <- tryCatch(ks::hpi(c1), error = function(e) NA_real_)
+   h2 <- tryCatch(ks::hpi(c2), error = function(e) NA_real_)
+   h <- if (is.finite(h1) && h1 > 0 && is.finite(h2) && h2 > 0) c(h1, h2) else NULL
+   res <- CalWkdeCpp(x = cbind(c1, c2), w = w, l = lims, h = h, n = n)
    colnames(res) <- rownames(w)
    rownames(res) <- colnames(w)
    if (joint && !is.null(joint.fun)){

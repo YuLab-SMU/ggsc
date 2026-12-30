@@ -113,7 +113,7 @@ setMethod('sc_dim', 'SingleCellExperiment',
 ##' @importFrom tidydr theme_dr
 sc_dim_internal <- function(data, mapping, geom = sc_geom_point, ...) {
     default_mapping <- .set_default_mapping(data)
-    mapping <- modifyList(default_mapping, mapping)
+    mapping <- .merge_aes(default_mapping, mapping)
     p <- ggplot(data, mapping)
     params <- list(...)
     layers <- do.call(geom, params)

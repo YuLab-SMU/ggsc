@@ -84,7 +84,7 @@ plot_lisa_feature <- function(spe,
         if (is.null(features)){
             cli::cli_abort("The {.var features} should not be `NULL`, when {.var lisa.res} is missing or NULL.")
         }else{
-            features.nm <- features
+            features.nm <- gsub("_", " ", features)
         }
     }else if(inherits(lisa.res, 'SimpleList') || inherits(lisa.res, "list")){
         if (!is.null(features)){

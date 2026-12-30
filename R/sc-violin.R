@@ -50,10 +50,13 @@ setGeneric('sc_violin', function(object, features, cells=NULL,
 setMethod("sc_violin", 'Seurat', function(object, features, 
                     cells=NULL, slot = "data", .fun = NULL, 
                     mapping = NULL, ncol=3, geom = geom_violin, ...) {
-    d <- get_dim_data(object, dims=NULL, features=features, slot=slot)
-    indx.f <- seq(ncol(d) - length(features) + 1, ncol(d))
-    d <- tidyr::pivot_longer(d, cols=indx.f, names_to = "features") 
-    d$features <- factor(d$features, levels = features)
+    d <- get_dim_data(object, dims = NULL, features = features, cells = cells, slot = slot)
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols)) {
+        feat_cols <- colnames(d)[seq(ncol(d) - length(features) + 1, ncol(d))]
+    }
+    d <- tidyr::pivot_longer(d, cols = dplyr::all_of(feat_cols), names_to = "features")
+    d$features <- factor(d$features, levels = feat_cols)
     if (!is.null(.fun)) {
         d <- .fun(d)
     }
@@ -66,7 +69,7 @@ setMethod("sc_violin", 'Seurat', function(object, features,
         geom(...) #+ 
         #ggforce::geom_sina(size=.1)
     
-    if (length(features) > 1) {
+    if (length(feat_cols) > 1) {
         p <- p + facet_wrap(~features, ncol=ncol, scales='free')
     }
     return(p)
@@ -80,15 +83,18 @@ setMethod('sc_violin', 'SingleCellExperiment',
              object, features, cells = NULL, slot = 'data', 
              .fun = NULL, mapping = NULL, ncol = 3, geom = geom_violin, ...){
 
-    d <- .extract_sce_data(object, dims = NULL, features = features, slot=slot)
-    
-    d <- tidyr::pivot_longer(d, seq(ncol(d) - length(features) + 1, ncol(d)), names_to = "features")
-
-    if (is.numeric(features)){
-        features <- rownames(object)[features]
+    d <- .extract_sce_data(object, dims = NULL, features = features, cells = cells, slot = slot)
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols)) {
+        if (is.numeric(features)){
+            features <- rownames(object)[features]
+        }
+        feat_cols <- intersect(unique(as.character(features)), colnames(d))
     }
 
-    d$features <- factor(d$features, levels = features)
+    d <- tidyr::pivot_longer(d, dplyr::all_of(feat_cols), names_to = "features")
+
+    d$features <- factor(d$features, levels = feat_cols)
     if (!is.null(.fun)) {
         d <- .fun(d)
     }
@@ -101,7 +107,7 @@ setMethod('sc_violin', 'SingleCellExperiment',
         geom(...) #+
         #ggforce::geom_sina(size=.1)
 
-    if (length(features) > 1) {
+    if (length(feat_cols) > 1) {
         p <- p + facet_wrap(~features, ncol=ncol, scales = 'free')
     }
     return(p)    

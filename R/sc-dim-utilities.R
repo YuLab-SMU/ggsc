@@ -125,19 +125,24 @@ ggplot_add.sc_dim_geom_feature <- function(object, plot, object_name, ...){
     }
     #d <- as_tibble(d, rownames='.ID.NAME')
 
+    feat_cols <- attr(d, "features_extracted")
+    if (is.null(feat_cols)){
+        if (is.numeric(object$features)){
+            object$features <- rownames(object$data)[object$features]
+        }
+        feat_cols <- intersect(unique(as.character(object$features)), colnames(d))
+    }
+
     d <- tidyr::pivot_longer(
            d, 
-           seq(ncol(d) - length(object$features) + 1, ncol(d)), 
+           dplyr::all_of(feat_cols), 
            names_to = "features"
          ) |> 
          dplyr::select(-c(2, 3)) |>
          dplyr::left_join(plot$data[,seq_len(3)],
                           by='.BarcodeID'
          )
-    if (is.numeric(object$features)){
-        object$features <- rownames(object$data)[object$features]
-    }
-    d$features <- factor(d$features, levels = object$features)
+    d$features <- factor(d$features, levels = feat_cols)
     d <- object$.fun(d)
     sc.point.params <- object$params
     sc.point.params$data <- d
@@ -149,7 +154,7 @@ ggplot_add.sc_dim_geom_feature <- function(object, plot, object_name, ...){
     }    
     p <- do.call(geomfun, sc.point.params)
     ly <- list(p,
-        .feature_setting(features=object$features, ncol=object$ncol)
+        .feature_setting(features=feat_cols, ncol=object$ncol)
     )
     ggplot_add(ly, plot, object_name, ...)
 }
@@ -188,7 +193,9 @@ sc_dim_geom_label <- function(geom = ggplot2::geom_text, mapping=NULL, ...) {
 .dim_group_col <- function(object, plot, key) {
     if (!is.null(object$mapping[[key]])) {
         lab.text <- ggfun::get_aes_var(object$mapping, key)
-        object$mapping[[key]] <- NULL
+        object$mapping <- .merge_aes(
+            object$mapping[setdiff(names(object$mapping), key)]
+        )
     } else {
         lab.text <- ggplot_build(plot)$plot$labels$colour
     }
@@ -210,11 +217,7 @@ sc_dim_geom_label <- function(geom = ggplot2::geom_text, mapping=NULL, ...) {
 ## default mapping with the caller's, keep the layer off the plot's own colour
 ## scale, and hand the result to the requested geom.
 .add_dim_layer <- function(object, plot, object_name, default_mapping, ...) {
-    if (is.null(object$mapping)) {
-        object$mapping <- default_mapping
-    } else {
-        object$mapping <- utils::modifyList(default_mapping, object$mapping)
-    }
+    object$mapping <- .merge_aes(default_mapping, object$mapping)
 
     if (.check_colour(plot, object)) {
         object$colour <- 'black'
@@ -359,13 +362,9 @@ sc_dim_geom_sub <- function(mapping = NULL, subset, .column = "ident", ...) {
 ##' @export     
 ggplot_add.dim_geom_sub <- function(object, plot, object_name, ...) {
   ii <- plot$data[[object$.column]] %in% object$subset
-  object$data <- plot$data[ii, ]
+  object$data <- plot$data[ii, , drop = FALSE]
   default_mapping <- aes(color = .data[[object$.column]])
-  if (is.null(object$mapping)) {
-    mapping <- default_mapping
-  } else {
-    mapping <- modifyList(default_mapping, object$mapping)
-  }
+  mapping <- .merge_aes(default_mapping, object$mapping)
   object$mapping <- mapping
   object$subset <- NULL
   object$.column <- NULL
